@@ -2,7 +2,14 @@
 
 多站源短剧浏览与在线播放应用，Android 手机版。基于开源项目 [Topkill/guoapp3](https://github.com/Topkill/guoapp3) 二次开发与改版。
 
-当前版本：**0.9.1+84** ｜ 平台：Android 8.0+（arm64-v8a） ｜ [下载最新版](https://github.com/kuoluoss/zhenguojian/releases/latest)
+当前版本：**0.9.1+84** ｜ 平台：Android 8.0+（arm64-v8a） ｜ [下载最新版](https://github.com/wall214/zhenguojian/releases/tag/v0.9.1%2B84)
+
+## 本仓库说明
+
+- 这是个人构建分支，安装包只发布在本仓库的 [Release](https://github.com/wall214/zhenguojian/releases) 页面，当前版本对应标签 `v0.9.1+84`。
+- 本版修复三处站源变化：黄果剧场主域名 `huangguoai.fit` → `huangguoai.world`；黄果 AI 下架分类（410）不再拖垮整源检测；黄果 AI 播放取址改走站点的加密边缘通道。
+- 代码改动已向原作者提交：<https://github.com/kuoluoss/zhenguojian/pull/22>，被合并后本仓库随上游同步。
+- 项目为 GPL-3.0，二进制的完整对应源码即本仓库该标签下的代码。
 
 ---
 
