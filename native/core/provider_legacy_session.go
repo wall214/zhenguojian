@@ -225,6 +225,20 @@ func isLegacyLoginThrottle(err error) bool {
 	return apiErr.code == "4007" || strings.Contains(strings.ToLower(apiErr.message), "too frequently")
 }
 
+// isLegacyTokenInvalid 判断旧版接口的匿名会话是否已失效。
+// 服务端对未带令牌回 5005（no token），对过期或被顶掉的令牌回 5009（invalid token）。
+func isLegacyTokenInvalid(err error) bool {
+	var apiErr *legacyAPIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.code == "5005" || apiErr.code == "5009" {
+		return true
+	}
+	message := strings.ToLower(apiErr.message)
+	return strings.Contains(message, "invalid token") || strings.Contains(message, "no token")
+}
+
 func parseLegacyProtocol(script string) (legacyProtocol, error) {
 	value := func(name string) string {
 		pattern := `["']` + regexp.QuoteMeta(name) + `["']\s*[:,]\s*["']([^"'\\\r\n]+)["']`

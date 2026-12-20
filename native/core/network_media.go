@@ -205,8 +205,10 @@ func (d *Downloader) fetchMediaPlaylist(ctx context.Context, address, referer st
 	text := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 	if !strings.HasPrefix(text, "#EXTM3U") {
 		var envelope apiEnvelope
-		if json.Unmarshal(body, &envelope) == nil && strings.Trim(string(envelope.Code), `"`) == "5005" {
-			return "", "", &legacyAPIError{code: "5005", message: "播放会话已失效"}
+		if json.Unmarshal(body, &envelope) == nil {
+			if code := strings.Trim(string(envelope.Code), `"`); code != "" && code != "200" && code != "0" {
+				return "", "", &legacyAPIError{code: truncate(code, 20), message: truncate(firstNonEmpty(envelope.Msg, "播放会话已失效"), 160)}
+			}
 		}
 		return "", "", errors.New("站源未返回有效的播放列表，链接可能已失效")
 	}

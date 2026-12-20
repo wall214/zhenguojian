@@ -2,11 +2,11 @@
 
 多站源短剧浏览与在线播放应用，Android 手机版。基于开源项目 [Topkill/guoapp3](https://github.com/Topkill/guoapp3) 二次开发与改版。
 
-当前版本：**0.9.1+84** ｜ 平台：Android 8.0+（arm64-v8a） ｜ [下载最新版](https://github.com/wall214/zhenguojian/releases/tag/v0.9.1%2B84)
+当前版本：**0.9.1+85** ｜ 平台：Android 8.0+（arm64-v8a） ｜ [下载最新版](https://github.com/wall214/zhenguojian/releases/latest)
 
 ## 本仓库说明
 
-- 这是个人构建分支，安装包只发布在本仓库的 [Release](https://github.com/wall214/zhenguojian/releases) 页面，当前版本对应标签 `v0.9.1+84`。
+- 这是个人构建分支，安装包只发布在本仓库的 [Release](https://github.com/wall214/zhenguojian/releases) 页面，当前版本对应标签 `v0.9.1+85`。
 - 本版修复三处站源变化：黄果剧场主域名 `huangguoai.fit` → `huangguoai.world`；黄果 AI 下架分类（410）不再拖垮整源检测；黄果 AI 播放取址改走站点的加密边缘通道。
 - 代码改动已向原作者提交：<https://github.com/kuoluoss/zhenguojian/pull/22>，被合并后本仓库随上游同步。
 - 项目为 GPL-3.0，二进制的完整对应源码即本仓库该标签下的代码。
@@ -21,7 +21,11 @@
 - **数据存储**：剧库、追剧、观看历史、下载记录都保存在本机。
 - **账号**：没有云端账号，不需要登录；只有本机用户与权限管理。
 
-## 二、本次更新（0.9.1+84）
+## 二、本次更新（0.9.1+85）
+
+- **修复：黄果旧版报「API 错误 5009: invalid token」后一直卡住**：匿名访客令牌被服务端作废时返回的是 `5009`（旧代码只认得 `5005`），不会触发重新登录，于是一直报错。现在 5009 与 5005 一样自动丢弃旧令牌、重新以访客身份登录并重试一次，目录、详情与播放列表（m3u8 返回 `5009` 的 JSON）都能自愈。
+
+上一版 0.9.1+84：
 
 - **修复：黄果剧场连不上（connection reset）**：站点把主域名从 `huangguoai.fit` 换成 `huangguoai.world`，旧域名只剩 Cloudflare 拦截页与 301 跳转，检测在第 1 步就报 `read: connection reset by peer`。剧场站源改用新域名，旧域名保留为备选，两者任一可用即正常解析目录、分集与播放地址。
 

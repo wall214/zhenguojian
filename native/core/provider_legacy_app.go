@@ -146,8 +146,7 @@ func (d *Downloader) resolveLegacyMedia(ctx context.Context, task Task) (provide
 		}
 		playlist, finalURL, err := d.fetchMediaPlaylist(ctx, address, legacyFrontendURL+"/")
 		if err != nil {
-			var expired *legacyAPIError
-			if attempt == 0 && access.Anonymous && errors.As(err, &expired) && expired.code == "5005" {
+			if attempt == 0 && access.Anonymous && isLegacyTokenInvalid(err) {
 				d.invalidateLegacyToken(access)
 				continue
 			}

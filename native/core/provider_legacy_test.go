@@ -216,3 +216,63 @@ func TestLegacyPublicProtocolValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyInvalidToken5009RefreshesAnonymousSession(t *testing.T) {
+	var logins atomic.Int32
+	d := legacyFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/api/app/mine/login/h5" {
+			logins.Add(1)
+			return legacyFixtureResponse(request, map[string]string{"token": "renewed-session"}), nil
+		}
+		if request.Header.Get("Authorization") == "stale-session" {
+			return sourceFixtureResponse(request, 200, `{"code":5009,"msg":"invalid token","tip":"用户信息已经过期，请重新登陆"}`), nil
+		}
+		if request.Header.Get("Authorization") != "renewed-session" {
+			t.Errorf("unexpected session header %q", request.Header.Get("Authorization"))
+		}
+		return legacyFixtureResponse(request, []Tab{{ID: "valid", Name: "当前分类"}}), nil
+	})
+	state := legacySessionState{Version: 1, Scope: d.legacySessionScope(), DeviceID: "0123456789ABCDEF1789290000000", Token: "stale-session", Protocol: fixtureLegacyProtocol, UpdatedAt: time.Now()}
+	if err := d.saveLegacySession(state); err != nil {
+		t.Fatal(err)
+	}
+	var tabs legacyTabList
+	if err := d.fetchAPI(context.Background(), "/api/app/playlet-tab/all", nil, &tabs); err != nil || len(tabs) != 1 {
+		t.Fatal("5009 anonymous recovery failed", err)
+	}
+	if logins.Load() != 1 {
+		t.Fatalf("5009 refresh did not stay bounded: logins=%d", logins.Load())
+	}
+}
+
+func TestLegacyMediaPlaylist5009RefreshesAnonymousSession(t *testing.T) {
+	var logins atomic.Int32
+	d := legacyFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/api/app/mine/login/h5" {
+			logins.Add(1)
+			return legacyFixtureResponse(request, map[string]string{"token": "renewed-media-session"}), nil
+		}
+		if strings.HasPrefix(request.URL.Path, "/api/app/vid/h5/m3u8/") {
+			if request.URL.Query().Get("token") == "stale-media-session" {
+				return sourceFixtureResponse(request, 200, `{"code":5009,"data":"opaque","hash":true,"msg":"invalid token","tip":"用户信息已经过期，请重新登陆"}`), nil
+			}
+			if request.URL.Query().Get("token") != "renewed-media-session" {
+				t.Errorf("unexpected media token %q", request.URL.Query().Get("token"))
+			}
+			return sourceFixtureResponse(request, 200, "#EXTM3U\n#EXTINF:1,\nseg.ts\n"), nil
+		}
+		t.Fatalf("unexpected path %s", request.URL.Path)
+		return nil, errors.New("unexpected endpoint")
+	})
+	state := legacySessionState{Version: 1, Scope: d.legacySessionScope(), DeviceID: "0123456789ABCDEF1789290000000", Token: "stale-media-session", Protocol: fixtureLegacyProtocol, UpdatedAt: time.Now()}
+	if err := d.saveLegacySession(state); err != nil {
+		t.Fatal(err)
+	}
+	media, err := d.resolveLegacyMedia(context.Background(), Task{Chapter: Chapter{VideoURL: "opaque-video-id"}})
+	if err != nil || !strings.Contains(media.Playlist, "#EXTM3U") {
+		t.Fatal("5009 playlist recovery failed", err)
+	}
+	if logins.Load() != 1 {
+		t.Fatalf("5009 media refresh did not stay bounded: logins=%d", logins.Load())
+	}
+}

@@ -193,8 +193,7 @@ func (d *Downloader) fetchAPI(ctx context.Context, apiPath string, params any, o
 			return err
 		}
 		payload, err := d.legacyRequest(ctx, http.MethodGet, apiPath, params, access)
-		var apiErr *legacyAPIError
-		if attempt == 0 && access.Anonymous && errors.As(err, &apiErr) && apiErr.code == "5005" {
+		if attempt == 0 && access.Anonymous && isLegacyTokenInvalid(err) {
 			d.invalidateLegacyToken(access)
 			continue
 		}
