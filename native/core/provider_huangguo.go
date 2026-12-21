@@ -32,8 +32,9 @@ const (
 )
 
 var (
-	huangguoAIBaseURL     = "https://huangguoai.com"
-	huangguoAIBaseMirrors = []string{"https://huangguoai.com", "https://thu.agdkczeyx.cc", "https://ttvoij.ediayikma.cc", "https://thu.ediayikma.cc", "https://pku.ediayikma.cc", "https://fdu.ediayikma.cc"}
+	huangguoAIBaseURL = "https://huangguoai.com"
+	// 黄果AI 的镜像域名体系见 provider_huangguo_mirror.go：静态种子 + 运行时从发布页发现。
+	huangguoAIBaseMirrors = huangguoAIMirrorSeeds()
 	huangguoVideoBaseURL  = "https://huangguoai.world"
 	huangguoVideoMirrors  = []string{"https://huangguoai.world", "https://huangguoai.fit"}
 
@@ -46,6 +47,7 @@ var (
 	reAnyArticle      = regexp.MustCompile(`(?is)<article\b[^>]*>.*?</article>`)
 	reHuangguoLink    = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/(?:series|video)/([^"'/?#]+)[^"']*)["'][^>]*>.*?</a>`)
 	reAIEpisodeLink   = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/video/[^"']+)["'][^>]*>.*?</a>`)
+	reAIEpisodeItem   = regexp.MustCompile(`(?is)<a\b[^>]*class=["'][^"']*\bhg-play__ep-item\b[^"']*["'][^>]*>`)
 	reTitleTag        = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 	reH1Tag           = regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`)
 	reDescMeta        = regexp.MustCompile(`(?is)<meta\b[^>]*(?:name|property)=["'](?:description|og:description)["'][^>]*content=["']([^"']+)["'][^>]*>`)
@@ -244,6 +246,11 @@ func (d *Downloader) fetchHuangguoAIDetail(ctx context.Context, sourceID string)
 	// 这正是"不同剧名播出同样内容"的根因。
 	episodes := parseAIVideoInitialEpisodes(body, detailURL)
 	if len(episodes) == 0 {
+		// 2026-12-21 改版后 videoInitialData.epPlaySrcs 恒为空 {}，分集列表改在
+		// <a class="hg-play__ep-item" data-ep-id="N" href="/video/<id>/ep-N/"> 里。
+		episodes = parseHuangguoAIEpisodeItems(body, detailURL, sourceID)
+	}
+	if len(episodes) == 0 {
 		// 退路：从 HTML 扫分集链接（已排除推荐位区块）。
 		episodes = parseHuangguoAIEpisodes(body, detailURL, sourceID)
 	}
@@ -440,6 +447,9 @@ func (d *Downloader) fetchProviderText(ctx context.Context, rawURL, referer stri
 // “点进去一直转圈要转很久”。这里改成并行竞速：
 // 所有候选同时发起，谁先返回有效内容就用谁，最坏耗时约等于单次超时。
 func (d *Downloader) fetchProviderTextRacing(ctx context.Context, rawURL, referer string) (string, error) {
+	if providerSourceForURL(rawURL) == sourceHuangguoAI {
+		d.maybeRefreshHuangguoAIMirrors()
+	}
 	candidates := d.providerURLCandidates(rawURL)
 	if len(candidates) <= 1 {
 		return d.fetchProviderText(ctx, rawURL, referer)
@@ -582,10 +592,11 @@ func providerURLCandidates(rawURL string) []string {
 		}
 		return out
 	}
-	if u.Hostname() != "huangguoai.com" {
+	if !isHuangguoAIHost(u.Hostname()) {
 		return []string{rawURL}
 	}
-	out := make([]string, 0, len(huangguoAIBaseMirrors)+8)
+	mirrors := append(append([]string{}, huangguoAIBaseMirrors...), huangguoAIMirrorExtraBases()...)
+	out := make([]string, 0, len(mirrors)+8)
 	seen := map[string]bool{}
 	add := func(candidate string) {
 		if candidate == "" || seen[candidate] {
@@ -594,7 +605,7 @@ func providerURLCandidates(rawURL string) []string {
 		seen[candidate] = true
 		out = append(out, candidate)
 	}
-	for _, mirror := range huangguoAIBaseMirrors {
+	for _, mirror := range mirrors {
 		add(rehostProviderURL(u, mirror))
 	}
 	// 生成镜像（哈希拼出的子域名）绝大多数不存在，串行尝试每个要白等 5 秒，
@@ -639,7 +650,7 @@ func generatedHuangguoAIMirrors(seed string, n int) []string {
 			continue
 		}
 		seen[sub] = true
-		out = append(out, "https://"+sub+".ediayikma.cc")
+		out = append(out, "https://"+sub+"."+huangguoAIPrimaryMirrorTail())
 	}
 	return out
 }
@@ -882,6 +893,49 @@ func parseHuangguoVideoCards(rawHTML, pageURL string) []Drama {
 		out = append(out, Drama{ID: providerDramaID(sourceHuangguoVideo, sourceID), Source: sourceHuangguoVideo, SourceID: sourceID, Title: title, Name: title, Desc: desc, Intro: desc, Cover: cover, CoverURL: cover, CategoryName: category, ChannelName: "黄果剧场", Remark: firstNonEmpty(extractByClassText(block, "bg-black/55"), extractByClassText(block, "text-gold-dim"))})
 	}
 	return out
+}
+
+// parseHuangguoAIEpisodeItems 解析 2026-12-21 改版后的分集列表：
+// <a class="hg-play__ep-item" data-ep-id="2" href="/video/12/ep-2/">02</a>
+// 只认 data-ep-id + href 的条目，且要求链接属于当前剧集，避免把语言切换或推荐位的
+// <a href="/video/..."> 误当成分集。
+func parseHuangguoAIEpisodeItems(rawHTML, pageURL, sourceID string) []providerEpisode {
+	blocks := reAIEpisodeItem.FindAllString(rawHTML, -1)
+	if len(blocks) == 0 {
+		return nil
+	}
+	seen := map[int]bool{}
+	var episodes []providerEpisode
+	for _, block := range blocks {
+		href := html.UnescapeString(extractAttr(block, "href"))
+		rawID := strings.TrimSpace(extractAttr(block, "data-ep-id"))
+		if href == "" || rawID == "" {
+			continue
+		}
+		fullURL := resolveProviderURL(pageURL, href)
+		if !strings.Contains(fullURL, "/video/"+sourceID+"/") && !strings.HasSuffix(strings.TrimRight(fullURL, "/"), "/video/"+sourceID) {
+			continue
+		}
+		index := episodeIndex(rawID, 0)
+		if index <= 0 {
+			index = episodeIndex(cleanText(block), 0)
+		}
+		if index <= 0 {
+			index = len(episodes) + 1
+		}
+		if seen[index] {
+			continue
+		}
+		seen[index] = true
+		episodes = append(episodes, providerEpisode{
+			Key:   strconv.Itoa(index),
+			Title: fmt.Sprintf("第%d集", index),
+			URL:   fullURL,
+			Index: index,
+		})
+	}
+	sortProviderEpisodes(episodes)
+	return episodes
 }
 
 func parseHuangguoAIEpisodes(rawHTML, pageURL, sourceID string) []providerEpisode {

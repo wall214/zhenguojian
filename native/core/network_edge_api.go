@@ -364,5 +364,8 @@ func (d *Downloader) edgeAPIBaseCandidates(source string) []string {
 	for _, mirror := range huangguoAIBaseMirrors {
 		add(mirror)
 	}
+	for _, mirror := range huangguoAIMirrorExtraBases() {
+		add(mirror)
+	}
 	return out
 }

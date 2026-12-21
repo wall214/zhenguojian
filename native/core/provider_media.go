@@ -50,7 +50,7 @@ func providerSourceForURL(raw string) string {
 	}
 	host := strings.ToLower(parsed.Hostname())
 	switch {
-	case host == "huangguoai.com" || strings.HasSuffix(host, ".ediayikma.cc") || strings.HasSuffix(host, ".agdkczeyx.cc"):
+	case isHuangguoAIHost(host):
 		return sourceHuangguoAI
 	case host == "huangguo.video" || host == "huangguoai.fit" || host == "huangguoai.world":
 		return sourceHuangguoVideo
