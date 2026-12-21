@@ -2,12 +2,12 @@
 
 多站源短剧浏览与在线播放应用，Android 手机版。基于开源项目 [Topkill/guoapp3](https://github.com/Topkill/guoapp3) 二次开发与改版。
 
-当前版本：**0.9.1+86** ｜ 平台：Android 8.0+（arm64-v8a） ｜ [下载最新版](https://github.com/wall214/zhenguojian/releases/latest)
+当前版本：**0.9.1+87** ｜ 平台：Android 8.0+（arm64-v8a） ｜ [下载最新版](https://github.com/wall214/zhenguojian/releases/latest)
 
 ## 本仓库说明
 
-- 这是个人构建分支，安装包只发布在本仓库的 [Release](https://github.com/wall214/zhenguojian/releases) 页面，当前版本对应标签 `v0.9.1+86`。
-- 本版修复三处站源变化：黄果剧场主域名 `huangguoai.fit` → `huangguoai.world`；黄果 AI 下架分类（410）不再拖垮整源检测；黄果 AI 播放取址改走站点的加密边缘通道。
+- 这是个人构建分支，安装包只发布在本仓库的 [Release](https://github.com/wall214/zhenguojian/releases) 页面，当前版本对应标签 `v0.9.1+87`。
+- 本版跟进站源域名变化：黄豆换用新域名组并支持多域名轮换；黄果剧场补充备用域名 `huangguoai.store` 并放宽竞速超时；黄果 AI 镜像种子更新为发布页当前域名。
 - 代码改动已向原作者提交：<https://github.com/kuoluoss/zhenguojian/pull/22>，被合并后本仓库随上游同步。
 - 项目为 GPL-3.0，二进制的完整对应源码即本仓库该标签下的代码。
 
@@ -21,12 +21,18 @@
 - **数据存储**：剧库、追剧、观看历史、下载记录都保存在本机。
 - **账号**：没有云端账号，不需要登录；只有本机用户与权限管理。
 
-## 二、本次更新（0.9.1+86）
+## 二、本次更新（0.9.1+87）
+
+- **修复：黄豆检测超时（`xqjurgek.top` dial timeout）**：黄豆站 2026-12-21 又整体换了域名，旧域名 `tideember.cc`（已无 DNS 解析）和 `xqjurgek.top`（上游超时 503）全部失效。新域名按上游 guoapp 模块清单换成 `ferncider.cc`（主）、`onyxripple.cc`、`reeflumen.cc`、`niniharbor.top`、`halomeadow.top`、`larksummit.icu`，请求失败时自动依次轮换下一个域名重试；目录、详情、播放地址与封面识别都改认新域名，旧域名仍保留识别但不作为候选。
+- **修复：黄果剧场检测失败（`huangguoai.fit` connection reset）**：`huangguoai.world` / `huangguoai.fit` 时通时不通，实测证书里的备用域名 `huangguoai.store` 与主站同内容（3037 部）且可用。剧场候选域名加入 `huangguoai.store`，三个域名并行竞速；竞速单次超时由 5 秒放宽到 8 秒，避免 Cloudflare 慢回包被误判超时。备用 DNS、后台超时白名单等也一并支持新域名。
+- **更新：黄果 AI 镜像种子**：发布页 `publish.js` 当前尾巴域名已是 `haogbbbwrsa.cc` / `ptbfjrhdzn.cc`（`kovhqpvfbfi.cc` 已失效），静态种子同步更新；运行时自动发现发布页的机制不变。
+
+## 二之一、上一版 0.9.1+86
 
 - **修复：黄果 AI 检测报 `context deadline exceeded`**：站点 2026-12-21 再次整体更换镜像域名，旧的 `*.ediayikma.cc` / `*.agdkczeyx.cc` 全部 503 或超时，新地址改为 `*.haogbbbwrsa.cc` / `*.kovhqpvfbfi.cc`（带 thu、pku、fdu 等前缀），另加两条 CloudFront 高速线路。现在镜像列表换成新地址，并会从站点发布页 `publish.js` 自动发现后续更换的域名，旧域名不再白等超时。
 - **修复：黄果 AI 分集列表错乱**：改版后详情页的 `epPlaySrcs` 恒为空，旧逻辑退回去扫页面链接，会把语言切换、推荐位里的其他剧当成剧集（出现「简体中文」「播放 透明冰棒」等假分集）。现在按改版后的 `hg-play__ep-item` 分集列表解析，第 1–21 集与真实集数一一对应，每集取址正常。
 
-## 二之一、上一版 0.9.1+85
+## 二之二、上一版 0.9.1+85
 
 - **修复：黄果旧版报「API 错误 5009: invalid token」后一直卡住**：匿名访客令牌被服务端作废时返回的是 `5009`（旧代码只认得 `5005`），不会触发重新登录，于是一直报错。现在 5009 与 5005 一样自动丢弃旧令牌、重新以访客身份登录并重试一次，目录、详情与播放列表（m3u8 返回 `5009` 的 JSON）都能自愈。
 

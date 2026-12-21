@@ -22,11 +22,64 @@ import (
 )
 
 const (
-	huangdouBaseURL     = "https://tideember.cc"
+	huangdouBaseURL     = "https://ferncider.cc"
 	huangdouVersion     = "2.0.0"
 	huangdouDeviceType  = "web"
 	huangdouPlatformKey = "7961beb44246e3012ce228d6b5ced05a"
 )
+
+// 黄豆站点 2026-12 再次整体更换域名：旧域名 tideember.cc（DNS 已无解析）与
+// xqjurgek.top（上游超时 503）都失效了，新域名与 guoapp-modules/huangdou
+// 模块清单一致。站点经常换域名，请求失败时在这里依次轮换重试。
+var (
+	huangdouSiteURLs = []string{
+		"https://ferncider.cc",
+		"https://onyxripple.cc",
+		"https://reeflumen.cc",
+		"https://niniharbor.top",
+		"https://halomeadow.top",
+		"https://larksummit.icu",
+	}
+	huangdouLegacySiteURLs = []string{"https://tideember.cc", "https://xqjurgek.top"}
+)
+
+// isHuangdouHost 判断主机名是否属于黄豆（新旧域名都算）。
+func isHuangdouHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return false
+	}
+	for _, raw := range append(append([]string{}, huangdouSiteURLs...), huangdouLegacySiteURLs...) {
+		if parsed, err := url.Parse(raw); err == nil && strings.EqualFold(parsed.Hostname(), host) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCurrentHuangdouSite(raw string) bool {
+	raw = strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+	for _, site := range huangdouSiteURLs {
+		if raw == site {
+			return true
+		}
+	}
+	return false
+}
+
+// nextHuangdouSiteURL 返回列表里 current 的下一个域名；不在列表里时回到第一个。
+func nextHuangdouSiteURL(current string) string {
+	if len(huangdouSiteURLs) == 0 {
+		return current
+	}
+	current = strings.TrimRight(strings.ToLower(strings.TrimSpace(current)), "/")
+	for index, site := range huangdouSiteURLs {
+		if current == site {
+			return huangdouSiteURLs[(index+1)%len(huangdouSiteURLs)]
+		}
+	}
+	return huangdouSiteURLs[0]
+}
 
 type huangdouAPIClient struct {
 	d         *Downloader
@@ -42,7 +95,7 @@ func newHuangdouAPIClient(d *Downloader) *huangdouAPIClient {
 	}
 	host := d.providerBaseURL(sourceHuangdou)
 	d.providerMu.Lock()
-	if preferred := d.providerHosts[sourceHuangdou]; preferred != "" {
+	if preferred := strings.TrimRight(strings.ToLower(d.providerHosts[sourceHuangdou]), "/"); preferred != "" && isCurrentHuangdouSite(preferred) {
 		host = preferred
 	}
 	d.providerMu.Unlock()
@@ -141,14 +194,26 @@ func (c *huangdouAPIClient) call(ctx context.Context, path string, data map[stri
 	if retries < 1 {
 		retries = 1
 	}
+	attempts := retries
+	// 站点域名轮换频繁：默认站点列表下，一次调用内轮流走完所有已知域名，
+	// 不能只试前 1~2 个就报错（用户配置了固定地址时仍按原来的重试次数）。
+	rotate := c.d.cfg.HuangdouURL == "" && len(huangdouSiteURLs) > 1
+	if rotate && attempts < len(huangdouSiteURLs) {
+		attempts = len(huangdouSiteURLs)
+	}
 	var lastErr error
-	for attempt := 0; attempt < retries; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if attempt > 0 {
+		if attempt > 0 && !rotate {
+			// 同一个域名重试才需要冷却；轮换到下一个域名时直接发请求，别让死域名拖慢检测。
+			wait := attempt
+			if wait > 2 {
+				wait = 2
+			}
 			select {
-			case <-time.After(time.Duration(attempt) * time.Second):
+			case <-time.After(time.Duration(wait) * time.Second):
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -161,8 +226,8 @@ func (c *huangdouAPIClient) call(ctx context.Context, path string, data map[stri
 		if errors.As(lastErr, &apiErr) {
 			return lastErr
 		}
-		if c.host == huangdouBaseURL && c.d.cfg.HuangdouURL == "" {
-			c.host = "https://xqjurgek.top"
+		if rotate {
+			c.host = nextHuangdouSiteURL(c.host)
 		}
 	}
 	return lastErr
@@ -394,7 +459,7 @@ func huangdouDramaFromMapVIP(item map[string]any, vipOverride *bool) Drama {
 	if vip == nil && vipOverride != nil {
 		vip = vipOverride
 	}
-	return Drama{VIP: vip, ID: providerDramaID(sourceHuangdou, sourceID), Source: sourceHuangdou, SourceID: sourceID, Title: title, Name: title, Desc: firstNonEmpty(mapString(item, "description"), mapString(item, "summary")), Intro: firstNonEmpty(mapString(item, "description"), mapString(item, "summary")), Cover: cover, CoverURL: cover, CategoryName: category, ChannelName: "tideember.cc", Remark: remark, TotalEpisode: mapString(item, "episode_count"), EpisodeCount: mapString(item, "episode_count"), Tags: mapStringSlice(item, "tags"), ReleaseStatus: releaseStatus, Heat: mapString(item, "hot_rate"), Views: normalizeViews(mapString(item, "click")), OnlineDate: providerReleaseDate(mapString(item, "issue_date"))}
+	return Drama{VIP: vip, ID: providerDramaID(sourceHuangdou, sourceID), Source: sourceHuangdou, SourceID: sourceID, Title: title, Name: title, Desc: firstNonEmpty(mapString(item, "description"), mapString(item, "summary")), Intro: firstNonEmpty(mapString(item, "description"), mapString(item, "summary")), Cover: cover, CoverURL: cover, CategoryName: category, ChannelName: "ferncider.cc", Remark: remark, TotalEpisode: mapString(item, "episode_count"), EpisodeCount: mapString(item, "episode_count"), Tags: mapStringSlice(item, "tags"), ReleaseStatus: releaseStatus, Heat: mapString(item, "hot_rate"), Views: normalizeViews(mapString(item, "click")), OnlineDate: providerReleaseDate(mapString(item, "issue_date"))}
 }
 
 func huangdouDataMap(v any) map[string]any {

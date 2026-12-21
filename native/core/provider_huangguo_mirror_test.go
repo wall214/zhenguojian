@@ -50,7 +50,7 @@ func TestProviderURLCandidatesIncludeNewMirrors(t *testing.T) {
 	} {
 		candidates := providerURLCandidates(raw)
 		joined := strings.Join(candidates, "\n")
-		for _, want := range []string{"https://thu.haogbbbwrsa.cc/api/videos/category/ai-duanju", "https://thu.kovhqpvfbfi.cc/api/videos/category/ai-duanju", "https://d2f1636icqru0f.cloudfront.net/api/videos/category/ai-duanju"} {
+		for _, want := range []string{"https://thu.haogbbbwrsa.cc/api/videos/category/ai-duanju", "https://thu.ptbfjrhdzn.cc/api/videos/category/ai-duanju", "https://d2f1636icqru0f.cloudfront.net/api/videos/category/ai-duanju"} {
 			if !strings.Contains(joined, want) {
 				t.Fatal("candidate missing", want, "for", raw)
 			}

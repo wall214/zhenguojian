@@ -52,9 +52,9 @@ func providerSourceForURL(raw string) string {
 	switch {
 	case isHuangguoAIHost(host):
 		return sourceHuangguoAI
-	case host == "huangguo.video" || host == "huangguoai.fit" || host == "huangguoai.world":
+	case host == "huangguo.video" || host == "huangguoai.fit" || host == "huangguoai.world" || host == "huangguoai.store":
 		return sourceHuangguoVideo
-	case host == "tideember.cc" || host == "xqjurgek.top":
+	case isHuangdouHost(host):
 		return sourceHuangdou
 	case host == "hongguoduanju.com" || host == "www.hongguoduanju.com":
 		return sourceHongguo

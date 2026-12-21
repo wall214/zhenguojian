@@ -13,8 +13,8 @@ import (
 
 // 黄果AI（huangguoai.com）的可用地址由站点发布页 publish.js 公布：一批「字母前缀 + 尾巴域名」
 // 组成的镜像，外加两条 CloudFront 高速线路。
-// 站点会整体更换尾巴域名（2026-12-21：旧的 *.ediayikma.cc / *.agdkczeyx.cc 全部 503，
-// 当前改为 *.haogbbbwrsa.cc / *.kovhqpvfbfi.cc），所以这里运行时会抓一次发布页并缓存，
+// 站点会整体更换尾巴域名（2026-12-21：*.ediayikma.cc / *.agdkczeyx.cc / *.kovhqpvfbfi.cc 陆续失效，
+// 当前发布页公布的是 *.haogbbbwrsa.cc / *.ptbfjrhdzn.cc），所以这里运行时会抓一次发布页并缓存，
 // 自动把新尾巴补进候选镜像，避免每次换域名都得重新发版。
 
 const (
@@ -27,10 +27,10 @@ const (
 
 // 静态种子：2026-12-21 发布页公布的内容。发布页抓不到时至少还能走这些。
 var (
-	huangguoAIMirrorSeedTails    = []string{"haogbbbwrsa.cc", "kovhqpvfbfi.cc"}
+	huangguoAIMirrorSeedTails    = []string{"haogbbbwrsa.cc", "ptbfjrhdzn.cc"}
 	huangguoAIMirrorSeedPrefixes = []string{"thu", "pku", "fdu"}
 	huangguoAIHighSpeedSeed      = []string{"https://d2f1636icqru0f.cloudfront.net", "https://d2prlw64zv3q3a.cloudfront.net"}
-	huangguoAILegacyMirrorTails  = []string{"ediayikma.cc", "agdkczeyx.cc"}
+	huangguoAILegacyMirrorTails  = []string{"kovhqpvfbfi.cc", "ediayikma.cc", "agdkczeyx.cc"}
 	huangguoAIPublishPages       = []string{
 		"https://huangguo88.pages.dev/publish.js",
 		"https://huang-guo.pages.dev/publish.js",

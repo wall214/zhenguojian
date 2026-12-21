@@ -36,7 +36,9 @@ var (
 	// 黄果AI 的镜像域名体系见 provider_huangguo_mirror.go：静态种子 + 运行时从发布页发现。
 	huangguoAIBaseMirrors = huangguoAIMirrorSeeds()
 	huangguoVideoBaseURL  = "https://huangguoai.world"
-	huangguoVideoMirrors  = []string{"https://huangguoai.world", "https://huangguoai.fit"}
+	// 剧场站点 2026-12-21 又出现主域名（world/fit）时通时不通，证书里还有备用域名
+	// huangguoai.store（同站点同内容），一并列入候选轮换。
+	huangguoVideoMirrors = []string{"https://huangguoai.world", "https://huangguoai.store", "https://huangguoai.fit"}
 
 	huangguoAISlugs     = []string{"recommend", "newest", "ai-duanju", "ai-manju", "ai-huanlian", "ai-mogai", "ranks/hot"}
 	huangguoAITypeNames = map[string]string{"recommend": "精选推荐", "newest": "最近上新", "ai-duanju": "AI成人短剧", "ai-manju": "AI成人漫剧", "ai-huanlian": "AI换脸", "ai-mogai": "AI魔改", "ranks/hot": "排行榜"}
@@ -100,9 +102,9 @@ func canonicalProviderSource(source string) string {
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "huangguo", "huangguoai", "huangguoai.com":
 		return sourceHuangguoAI
-	case "huangguo-video", "huangguo.video", "huangguoai.fit", "huangguoai.world":
+	case "huangguo-video", "huangguo.video", "huangguoai.fit", "huangguoai.world", "huangguoai.store":
 		return sourceHuangguoVideo
-	case "huangdou", "tideember.cc", "xqjurgek.top":
+	case "huangdou", "ferncider.cc", "onyxripple.cc", "reeflumen.cc", "niniharbor.top", "halomeadow.top", "larksummit.icu", "tideember.cc", "xqjurgek.top":
 		return sourceHuangdou
 	case "hongguo", "hongguoduanju.com":
 		return sourceHongguo
@@ -475,12 +477,23 @@ func (d *Downloader) fetchProviderTextRacing(ctx context.Context, rawURL, refere
 }
 
 func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer string, candidates []string) (string, error) {
-	const copies = 2
+	copies := 2
+	// 剧场只有 3 个固定镜像：每个域名一次即可（6 个并发请求容易触发站点的
+	// 访问频率限制「访问受限，请在 60 秒后重试」），三个域名同时撞已经够用。
+	if providerSourceForURL(rawURL) == sourceHuangguoVideo {
+		copies = 1
+	}
 	type raceResult struct {
 		body string
 		err  error
 	}
 	total := len(candidates) * copies
+	// 黄果剧场经 Cloudflare，国内直连偶尔要 5~8 秒才回包；5 秒竞速超时会把
+	// "慢但通" 的域名也判失败，这里给剧场单独放宽到 8 秒。
+	raceTimeout := 5 * time.Second
+	if providerSourceForURL(rawURL) == sourceHuangguoVideo {
+		raceTimeout = 8 * time.Second
+	}
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan raceResult, total)
@@ -491,7 +504,7 @@ func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer
 				// 镜像域名统一直连：实测这些域名在代理/VPN 出口下大多不通，
 				// 先试代理会白等满 5 秒，反而让竞速全部超时。
 				targetCtx = context.WithValue(targetCtx, forceDirectKey{}, true)
-				body, err := d.fetchProviderTextTimeout(targetCtx, rawURL, target, referer, 5*time.Second)
+				body, err := d.fetchProviderTextTimeout(targetCtx, rawURL, target, referer, raceTimeout)
 				results <- raceResult{body: body, err: err}
 			}(candidate)
 		}
