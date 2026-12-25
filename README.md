@@ -215,6 +215,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 - 本改版：[kuoluoss/zhenguojian](https://github.com/kuoluoss/zhenguojian)
 - 本应用不提供、不存储、不分发任何视频内容；所有内容来自各站源公开接口，版权归原站点与版权方所有。
 - 仅供个人学习与技术研究使用，请勿用于商业用途。
+- Note: This work is not affiliated with Anthropic.
 
 ### 开源协议（GPL-3.0）
 
