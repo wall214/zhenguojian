@@ -3,13 +3,11 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"html"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 type nativeCategory struct {
@@ -17,9 +15,21 @@ type nativeCategory struct {
 	Name string `json:"name"`
 }
 
+// nativeAICategories 黄果 AI 站的内容分类。
+//
+// 2026-11-27 移除「AI 换脸(ai-huanlian)」与「AI 魔改(ai-mogai)」：
+// 站点已把这两个分类彻底下线（实测返回 410 Gone、空响应体，首页导航也已无入口，
+// 试过 face/aiface/tag 等替代路径均为 404/410）。保留它们只会让更新流程
+// 每次都在分类页失败，把整个站源标记成「未完成」。
 var nativeAICategories = []nativeCategory{
 	{ID: "ai-duanju", Name: "AI 短剧"},
 	{ID: "ai-manju", Name: "AI 漫剧"},
+}
+
+// nativeAICategoryRetired 记录已下线分类，仅用于识别旧数据/旧请求并给出友好提示。
+var nativeAICategoryRetired = map[string]string{
+	"ai-huanlian": "AI 换脸",
+	"ai-mogai":    "AI 魔改",
 }
 
 func nativeCatalogKey(source, category string) string {
@@ -45,11 +55,15 @@ func validNativeCategory(source, category string) bool {
 			}
 		}
 	case sourceHuangguoAI:
+		if _, retired := nativeAICategoryRetired[category]; retired {
+			return false
+		}
 		for _, entry := range nativeAICategories {
 			if category == entry.ID {
 				return true
 			}
 		}
+		return false
 	case sourceHuangguoVideo:
 		id, err := strconv.Atoi(category)
 		return err == nil && id > 0
@@ -145,75 +159,4 @@ func parseHuangguoVideoCategories(body string) []nativeCategory {
 		categories = append(categories, nativeCategory{ID: id, Name: name})
 	}
 	return categories
-}
-
-type huangguoAICategoryResult struct {
-	name    string
-	items   []Drama
-	err     error
-	offline bool
-}
-
-func huangguoAICategoryOffline(err error) bool {
-	return catalogGoneStatus(err)
-}
-
-func (d *Downloader) fetchHuangguoAICatalogPage(ctx context.Context, page int, category string) ([]Drama, bool, error) {
-	categories := nativeAICategories
-	if category != "" {
-		for _, entry := range categories {
-			if entry.ID == category {
-				categories = []nativeCategory{entry}
-				break
-			}
-		}
-	}
-	results := make([]huangguoAICategoryResult, len(categories))
-	slots := make(chan struct{}, 2)
-	var group sync.WaitGroup
-	for index, entry := range categories {
-		group.Add(1)
-		go func(index int, entry nativeCategory) {
-			defer group.Done()
-			results[index].name = entry.Name
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-ctx.Done():
-				results[index].err = ctx.Err()
-				return
-			}
-			address := fmt.Sprintf("%s/api/videos/category/%s?sort=hot&page=%d&size=24", d.providerBaseURL(sourceHuangguoAI), url.PathEscape(entry.ID), page)
-			body, err := d.fetchProviderText(ctx, address, d.providerBaseURL(sourceHuangguoAI)+"/"+entry.ID+"/")
-			if err != nil {
-				if huangguoAICategoryOffline(err) {
-					results[index].offline = true
-					return
-				}
-				results[index].err = fmt.Errorf("%s: %w", entry.Name, err)
-				return
-			}
-			results[index].items = parseHuangguoAIJSONCards([]byte(body), address, entry.Name)
-		}(index, entry)
-	}
-	group.Wait()
-	var items []Drama
-	var failures []error
-	var offline []string
-	more := false
-	for _, result := range results {
-		items = append(items, result.items...)
-		if result.offline {
-			offline = append(offline, result.name)
-			continue
-		}
-		more = more || len(result.items) >= 24 || result.err != nil
-		if result.err != nil {
-			failures = append(failures, result.err)
-		}
-	}
-	if category != "" && len(offline) == 1 {
-		return nil, false, fmt.Errorf("%s：该分类已在站点下线，请刷新分类列表", offline[0])
-	}
-	return items, more, errors.Join(failures...)
 }

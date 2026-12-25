@@ -341,6 +341,9 @@ func (c *huangdouAPIClient) callOnce(ctx context.Context, path string, data map[
 		}
 	}
 	c.d.providerMu.Lock()
+	if c.d.providerHosts == nil {
+		c.d.providerHosts = map[string]string{}
+	}
 	c.d.providerHosts[sourceHuangdou] = c.host
 	c.d.providerMu.Unlock()
 	if out != nil {

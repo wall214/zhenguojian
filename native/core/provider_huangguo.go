@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"crypto/sha256"
 
 	"encoding/json"
 	"errors"
@@ -32,16 +31,11 @@ const (
 )
 
 var (
-	huangguoAIBaseURL = "https://huangguoai.com"
-	// 黄果AI 的镜像域名体系见 provider_huangguo_mirror.go：静态种子 + 运行时从发布页发现。
-	huangguoAIBaseMirrors = huangguoAIMirrorSeeds()
-	huangguoVideoBaseURL  = "https://huangguoai.world"
-	// 剧场站点 2026-12-21 又出现主域名（world/fit）时通时不通，证书里还有备用域名
-	// huangguoai.store（同站点同内容），一并列入候选轮换。
+	// 剧场站点 2026-12-21 起主域名迁移到 huangguoai.world（fit 只剩 301），
+	// 证书里还有同内容的备用域名 huangguoai.store；通过 providerURLCandidates
+	// 对三域名并行竞速，优先取回可用域名的内容，fit 作为兼容 referer 与兜底。
+	huangguoVideoBaseURL  = "https://huangguoai.fit"
 	huangguoVideoMirrors = []string{"https://huangguoai.world", "https://huangguoai.store", "https://huangguoai.fit"}
-
-	huangguoAISlugs     = []string{"recommend", "newest", "ai-duanju", "ai-manju", "ai-huanlian", "ai-mogai", "ranks/hot"}
-	huangguoAITypeNames = map[string]string{"recommend": "精选推荐", "newest": "最近上新", "ai-duanju": "AI成人短剧", "ai-manju": "AI成人漫剧", "ai-huanlian": "AI换脸", "ai-mogai": "AI魔改", "ranks/hot": "排行榜"}
 
 	reDetailHref      = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/detail/([^"'/?#]+)[^"']*)["'][^>]*>.*?</a>`)
 	reDramaCardStart  = regexp.MustCompile(`(?is)<div\b[^>]*class=["'][^"']*\bhg-drama-card\b[^"']*["'][^>]*>`)
@@ -49,7 +43,6 @@ var (
 	reAnyArticle      = regexp.MustCompile(`(?is)<article\b[^>]*>.*?</article>`)
 	reHuangguoLink    = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/(?:series|video)/([^"'/?#]+)[^"']*)["'][^>]*>.*?</a>`)
 	reAIEpisodeLink   = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/video/[^"']+)["'][^>]*>.*?</a>`)
-	reAIEpisodeItem   = regexp.MustCompile(`(?is)<a\b[^>]*class=["'][^"']*\bhg-play__ep-item\b[^"']*["'][^>]*>`)
 	reTitleTag        = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 	reH1Tag           = regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`)
 	reDescMeta        = regexp.MustCompile(`(?is)<meta\b[^>]*(?:name|property)=["'](?:description|og:description)["'][^>]*content=["']([^"']+)["'][^>]*>`)
@@ -99,22 +92,26 @@ func isHuangguoProviderSource(source string) bool {
 }
 
 func canonicalProviderSource(source string) string {
-	switch strings.ToLower(strings.TrimSpace(source)) {
+	normalized := strings.ToLower(strings.TrimSpace(source))
+	switch normalized {
 	case "huangguo", "huangguoai", "huangguoai.com":
 		return sourceHuangguoAI
 	case "huangguo-video", "huangguo.video", "huangguoai.fit", "huangguoai.world", "huangguoai.store":
 		return sourceHuangguoVideo
-	case "huangdou", "ferncider.cc", "onyxripple.cc", "reeflumen.cc", "niniharbor.top", "halomeadow.top", "larksummit.icu", "tideember.cc", "xqjurgek.top":
+	case "huangdou", "tideember.cc", "xqjurgek.top":
 		return sourceHuangdou
 	case "hongguo", "hongguoduanju.com":
 		return sourceHongguo
 	case "huangju", "huangju.net", "api.huangju.net":
 		return sourceHuangju
-	case "languo", "languo.ai", "languo2.com", "蓝果":
+	case "languo", "languo.ai", "languo2.com", "languodrama.com", "蓝果":
 		return sourceLanguo
 	case "cloudfront":
 		return sourceCloudFront
 	default:
+		if isHuangdouHost(normalized) {
+			return sourceHuangdou
+		}
 		return strings.TrimSpace(source)
 	}
 }
@@ -187,7 +184,7 @@ func mergeDramaMetadata(base, extra Drama) Drama {
 	if base.ReleaseStatus == "" || base.ReleaseStatus == "unknown" {
 		base.ReleaseStatus = extra.ReleaseStatus
 	}
-	if dramaProvider(base) == sourceHuangguoAI && base.ID == extra.ID {
+	if false {
 		_, sourceID, _ := splitProviderDramaID(base.ID)
 		if title := firstHuangguoTitle(sourceID, base.Title, base.Name, extra.Title, extra.Name); title != "" {
 			base.Title, base.Name = title, title
@@ -207,7 +204,8 @@ func valueEmpty(v any) bool {
 func (d *Downloader) GetHuangguoChapters(ctx context.Context, source, sourceID string) (string, []Chapter, error) {
 	switch canonicalProviderSource(source) {
 	case sourceHuangguoAI:
-		return d.fetchHuangguoAIChapters(ctx, sourceID)
+		drama, chapters, err := newHuangguoAIClient(d).fetchDetail(ctx, sourceID)
+		return drama.DisplayTitle(), chapters, err
 	case sourceHuangguoVideo:
 		return d.fetchHuangguoVideoChapters(ctx, sourceID)
 	case sourceHuangdou:
@@ -219,70 +217,12 @@ func (d *Downloader) GetHuangguoChapters(ctx context.Context, source, sourceID s
 		return drama.DisplayTitle(), chapters, err
 	case sourceCloudFront:
 		return d.fetchLegacyChapters(ctx, sourceID)
+	case sourceLanguo:
+		drama, chapters, err := d.fetchLanguoDetail(ctx, sourceID)
+		return drama.DisplayTitle(), chapters, err
 	default:
 		return "", nil, fmt.Errorf("unsupported provider source: %s", source)
 	}
-}
-
-func (d *Downloader) fetchHuangguoAIChapters(ctx context.Context, sourceID string) (string, []Chapter, error) {
-	drama, chapters, err := d.fetchHuangguoAIDetail(ctx, sourceID)
-	return drama.DisplayTitle(), chapters, err
-}
-
-func (d *Downloader) fetchHuangguoAIDetail(ctx context.Context, sourceID string) (Drama, []Chapter, error) {
-	sourceID = strings.Trim(strings.TrimSpace(sourceID), "/")
-	sourceID = strings.TrimPrefix(sourceID, "detail/")
-	if sourceID == "" {
-		return Drama{}, nil, fmt.Errorf("empty huangguoai sourceID")
-	}
-	detailURL := strings.TrimRight(huangguoAIBaseURL, "/") + "/detail/" + url.PathEscape(sourceID) + "/"
-	// 详情页要经镜像域名访问，候选很多；用竞速方式避免串行等待。
-	body, err := d.fetchProviderTextRacing(ctx, detailURL, huangguoAIBaseURL+"/")
-	if err != nil {
-		return Drama{}, nil, err
-	}
-	drama := huangguoDetailMetadata(body, detailURL, sourceHuangguoAI, sourceID)
-	title := drama.DisplayTitle()
-	// 优先用页面里的权威分集数据（videoInitialData.epPlaySrcs）。
-	// 刷页面上链接会把热搜榜、猜你喜欢里**别的剧**误当分集，
-	// 这正是"不同剧名播出同样内容"的根因。
-	episodes := parseAIVideoInitialEpisodes(body, detailURL)
-	if len(episodes) == 0 {
-		// 2026-12-21 改版后 videoInitialData.epPlaySrcs 恒为空 {}，分集列表改在
-		// <a class="hg-play__ep-item" data-ep-id="N" href="/video/<id>/ep-N/"> 里。
-		episodes = parseHuangguoAIEpisodeItems(body, detailURL, sourceID)
-	}
-	if len(episodes) == 0 {
-		// 退路：从 HTML 扫分集链接（已排除推荐位区块）。
-		episodes = parseHuangguoAIEpisodes(body, detailURL, sourceID)
-	}
-	if len(episodes) == 0 {
-		if media := parseAIVideoURL(body, detailURL); media != "" {
-			episodes = []providerEpisode{{Key: "1", Title: title, URL: detailURL, Index: 1, HLS: media}}
-		}
-	}
-	if len(episodes) == 0 {
-		return drama, nil, nil
-	}
-	var chapters []Chapter
-	for _, ep := range episodes {
-		mediaURL := ep.HLS
-		idx := ep.Index
-		if idx <= 0 {
-			idx = len(chapters) + 1
-		}
-		chapterTitle := strings.TrimSpace(ep.Title)
-		if chapterTitle == "" {
-			chapterTitle = fmt.Sprintf("第%d集", idx)
-		}
-		key := ep.Key
-		if key == "" {
-			key = strconv.Itoa(idx)
-		}
-		chapters = append(chapters, Chapter{ID: providerChapterID(sourceHuangguoAI, sourceID, key), Source: sourceHuangguoAI, Title: chapterTitle, VideoURL: mediaURL, PageURL: ep.URL, CurrentEpisode: rawEpisode(idx)})
-	}
-	sortProviderChapters(chapters)
-	return drama, uniqueChapters(chapters), nil
 }
 
 func (d *Downloader) fetchHuangguoVideoChapters(ctx context.Context, sourceID string) (string, []Chapter, error) {
@@ -449,9 +389,6 @@ func (d *Downloader) fetchProviderText(ctx context.Context, rawURL, referer stri
 // “点进去一直转圈要转很久”。这里改成并行竞速：
 // 所有候选同时发起，谁先返回有效内容就用谁，最坏耗时约等于单次超时。
 func (d *Downloader) fetchProviderTextRacing(ctx context.Context, rawURL, referer string) (string, error) {
-	if providerSourceForURL(rawURL) == sourceHuangguoAI {
-		d.maybeRefreshHuangguoAIMirrors()
-	}
 	candidates := d.providerURLCandidates(rawURL)
 	if len(candidates) <= 1 {
 		return d.fetchProviderText(ctx, rawURL, referer)
@@ -477,23 +414,12 @@ func (d *Downloader) fetchProviderTextRacing(ctx context.Context, rawURL, refere
 }
 
 func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer string, candidates []string) (string, error) {
-	copies := 2
-	// 剧场只有 3 个固定镜像：每个域名一次即可（6 个并发请求容易触发站点的
-	// 访问频率限制「访问受限，请在 60 秒后重试」），三个域名同时撞已经够用。
-	if providerSourceForURL(rawURL) == sourceHuangguoVideo {
-		copies = 1
-	}
+	const copies = 2
 	type raceResult struct {
 		body string
 		err  error
 	}
 	total := len(candidates) * copies
-	// 黄果剧场经 Cloudflare，国内直连偶尔要 5~8 秒才回包；5 秒竞速超时会把
-	// "慢但通" 的域名也判失败，这里给剧场单独放宽到 8 秒。
-	raceTimeout := 5 * time.Second
-	if providerSourceForURL(rawURL) == sourceHuangguoVideo {
-		raceTimeout = 8 * time.Second
-	}
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan raceResult, total)
@@ -504,12 +430,12 @@ func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer
 				// 镜像域名统一直连：实测这些域名在代理/VPN 出口下大多不通，
 				// 先试代理会白等满 5 秒，反而让竞速全部超时。
 				targetCtx = context.WithValue(targetCtx, forceDirectKey{}, true)
-				body, err := d.fetchProviderTextTimeout(targetCtx, rawURL, target, referer, raceTimeout)
+				body, err := d.fetchProviderTextTimeout(targetCtx, rawURL, target, referer, 5*time.Second)
 				results <- raceResult{body: body, err: err}
 			}(candidate)
 		}
 	}
-	var lastErr, goneErr error
+	var lastErr error
 	for index := 0; index < total; index++ {
 		select {
 		case <-ctx.Done():
@@ -522,15 +448,8 @@ func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer
 			}
 			if result.err != nil {
 				lastErr = result.err
-				// 410 是"该内容已下线"的确定答复，比超时更可信，优先保留给调用方判断。
-				if goneErr == nil && catalogGoneStatus(result.err) {
-					goneErr = result.err
-				}
 			}
 		}
-	}
-	if goneErr != nil {
-		return "", goneErr
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("黄果来源请求失败：%d 个候选域名均未返回内容", len(candidates))
@@ -586,50 +505,26 @@ func (d *Downloader) fetchProviderTextTimeout(ctx context.Context, rawURL, candi
 	return string(body), nil
 }
 
+// providerURLCandidates 返回同一地址的候选列表。
+//
+// 原实现为黄果 AI（huangguoai.com）枚举镜像域名与哈希生成的子域；
+// 该站源已移除，这里退化为直接返回原地址，避免无意义的多次尝试。
 func providerURLCandidates(rawURL string) []string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return []string{rawURL}
-	}
 	if providerSourceForURL(rawURL) == sourceHuangguoVideo {
-		// 剧场站点 2026-12 把主域名从 huangguoai.fit 换成 huangguoai.world，
-		// 旧域名只保留 301 与 Cloudflare 拦截页，两个都试以免任一边抖动。
-		out := make([]string, 0, len(huangguoVideoMirrors))
-		for _, mirror := range huangguoVideoMirrors {
-			if candidate := rehostProviderURL(u, mirror); candidate != "" {
-				out = append(out, candidate)
+		u, err := url.Parse(rawURL)
+		if err == nil {
+			out := make([]string, 0, len(huangguoVideoMirrors))
+			for _, mirror := range huangguoVideoMirrors {
+				if candidate := rehostProviderURL(u, mirror); candidate != "" {
+					out = append(out, candidate)
+				}
+			}
+			if len(out) > 0 {
+				return out
 			}
 		}
-		if len(out) == 0 {
-			return []string{rawURL}
-		}
-		return out
 	}
-	if !isHuangguoAIHost(u.Hostname()) {
-		return []string{rawURL}
-	}
-	mirrors := append(append([]string{}, huangguoAIBaseMirrors...), huangguoAIMirrorExtraBases()...)
-	out := make([]string, 0, len(mirrors)+8)
-	seen := map[string]bool{}
-	add := func(candidate string) {
-		if candidate == "" || seen[candidate] {
-			return
-		}
-		seen[candidate] = true
-		out = append(out, candidate)
-	}
-	for _, mirror := range mirrors {
-		add(rehostProviderURL(u, mirror))
-	}
-	// 生成镜像（哈希拼出的子域名）绝大多数不存在，串行尝试每个要白等 5 秒，
-	// 是"黄果AI 更新一次要好几分钟"的主要原因之一。只保留 2 个放最后兜底。
-	for _, generated := range generatedHuangguoAIMirrors(rawURL, 2) {
-		add(rehostProviderURL(u, generated))
-	}
-	if len(out) == 0 {
-		return []string{rawURL}
-	}
-	return out
+	return []string{rawURL}
 }
 
 func rehostProviderURL(u *url.URL, mirror string) string {
@@ -643,31 +538,6 @@ func rehostProviderURL(u *url.URL, mirror string) string {
 	return copyURL.String()
 }
 
-func generatedHuangguoAIMirrors(seed string, n int) []string {
-	if n <= 0 {
-		return nil
-	}
-	out := make([]string, 0, n)
-	seen := map[string]bool{}
-	for i := 0; len(out) < n && i < n*4; i++ {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", seed, i)))
-		hexText := fmt.Sprintf("%x", sum[:])
-		sub := strings.TrimLeft(hexText[:6], "0123456789")
-		if len(sub) < 4 {
-			sub = hexText[6:12]
-		}
-		if len(sub) > 6 {
-			sub = sub[:6]
-		}
-		if len(sub) < 3 || seen[sub] {
-			continue
-		}
-		seen[sub] = true
-		out = append(out, "https://"+sub+"."+huangguoAIPrimaryMirrorTail())
-	}
-	return out
-}
-
 func providerRefererForURL(candidate, fallback string) string {
 	target, err := url.Parse(candidate)
 	previous, previousErr := url.Parse(fallback)
@@ -679,156 +549,6 @@ func providerRefererForURL(candidate, fallback string) string {
 	}
 	previous.Fragment = ""
 	return previous.String()
-}
-
-func parseHuangguoAIDramaCards(rawHTML, pageURL, category string) []Drama {
-	positions := map[string]int{}
-	var out []Drama
-	add := func(dr Drama) {
-		if dr.ID == "" || dr.SourceID == "" {
-			return
-		}
-		if position, found := positions[dr.SourceID]; found {
-			out[position] = mergeDramaMetadata(out[position], dr)
-			return
-		}
-		positions[dr.SourceID] = len(out)
-		out = append(out, dr)
-	}
-	markup := huangguoNonContent.ReplaceAllString(rawHTML, "")
-	for _, block := range splitHuangguoAICardBlocks(markup) {
-		sourceID := cleanID(firstNonEmpty(extractAttr(block, "data-track-id"), detailIDFromString(extractAttr(block, "href"))))
-		if sourceID == "" {
-			if m := reDetailHref.FindStringSubmatch(block); len(m) > 2 {
-				sourceID = cleanID(m[2])
-			}
-		}
-		if sourceID == "" {
-			continue
-		}
-		title := huangguoCardTitle(block, sourceID)
-		cover := resolveProviderURL(pageURL, firstNonEmpty(extractAttr(block, "data-src"), extractAttr(block, "data-original"), extractAttr(block, "src")))
-		desc := firstNonEmpty(extractByClassText(block, "hg-drama-card__desc"), extractDescription(block))
-		score := firstNonEmpty(extractByClassText(block, "hg-drama-card__score"), firstMatchText(reScoreText, block))
-		episodeBlock := huangguoClassBlock(block, "hg-drama-card__episode")
-		episode := firstNonEmpty(extractAttr(episodeBlock, "data-ep-base"), cleanText(episodeBlock))
-		badge := extractByClassText(block, "hg-drama-card__badge")
-		remark := strings.TrimSpace(strings.Join(nonEmptyStrings(badge, episode), " "))
-		if remark == "" {
-			remark = "在线观看"
-		}
-		views := normalizeViews(firstNonEmpty(firstMatchText(reViewsText, block), extractByClassText(block, "hg-drama-card__views"), extractByClassText(block, "hg-drama-card__play")))
-		online := normalizeDate(firstMatchText(reDateText, block))
-		tags := extractTags(block)
-		typeName := firstNonEmpty(extractAttr(block, "data-track-type-name"), category)
-		if title == "" {
-			title = sourceID
-		}
-		dr := Drama{ID: providerDramaID(sourceHuangguoAI, sourceID), Source: sourceHuangguoAI, SourceID: sourceID, Title: title, Name: title, Desc: desc, Intro: desc, Cover: cover, CoverURL: cover, CategoryName: typeName, ChannelName: "huangguoai.com", Remark: remark, Score: score, Views: views, OnlineDate: online, Tags: tags}
-		if n := episodeIndex(episode, 0); n > 0 {
-			dr.TotalEpisode = n
-			dr.EpisodeCount = n
-		}
-		add(dr)
-	}
-	for _, m := range reDetailHref.FindAllStringSubmatchIndex(markup, -1) {
-		if len(m) < 6 || m[4] < 0 || m[5] < 0 {
-			continue
-		}
-		sourceID := cleanID(markup[m[4]:m[5]])
-		block := markup[m[0]:m[1]]
-		title := firstHuangguoTitle(sourceID, huangguoCardTitle(block, sourceID), cleanText(block))
-		if title == "" {
-			continue
-		}
-		cover := resolveProviderURL(pageURL, extractAttr(block, "data-src", "data-original", "src"))
-		add(Drama{ID: providerDramaID(sourceHuangguoAI, sourceID), Source: sourceHuangguoAI, SourceID: sourceID, Title: title, Name: title, Cover: cover, CoverURL: cover, CategoryName: category, ChannelName: "huangguoai.com"})
-	}
-	for _, dr := range parseHuangguoAIJSONLDDramas(rawHTML, category) {
-		add(dr)
-	}
-	return out
-}
-
-func splitHuangguoAICardBlocks(raw string) []string {
-	starts := reDramaCardStart.FindAllStringIndex(raw, -1)
-	blocks := make([]string, 0, len(starts))
-	for i, m := range starts {
-		end := len(raw)
-		if i+1 < len(starts) {
-			end = starts[i+1][0]
-		}
-		blocks = append(blocks, huangguoElementBlock(raw[:end], m[0], m[1], "div"))
-	}
-	return blocks
-}
-
-func parseHuangguoAIJSONLDDramas(raw, category string) []Drama {
-	var out []Drama
-	seen := map[string]bool{}
-	for _, block := range regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`).FindAllStringSubmatch(raw, -1) {
-		if len(block) < 2 {
-			continue
-		}
-		var value any
-		if json.Unmarshal([]byte(html.UnescapeString(block[1])), &value) != nil {
-			continue
-		}
-		var walk func(any)
-		walk = func(v any) {
-			switch x := v.(type) {
-			case []any:
-				for _, item := range x {
-					walk(item)
-				}
-			case map[string]any:
-				name, _ := x["name"].(string)
-				itemURL, _ := x["url"].(string)
-				id := detailIDFromString(itemURL)
-				if id != "" && !huangguoTitleNeedsRepair(name, id) && !seen[id] {
-					seen[id] = true
-					title := cleanText(name)
-					out = append(out, Drama{ID: providerDramaID(sourceHuangguoAI, id), Source: sourceHuangguoAI, SourceID: id, Title: title, Name: title, CategoryName: category, ChannelName: "huangguoai.com"})
-				}
-				for _, child := range x {
-					walk(child)
-				}
-			}
-		}
-		walk(value)
-	}
-	return out
-}
-
-func parseHuangguoAIJSONCards(raw []byte, pageURL, category string) []Drama {
-	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []Drama
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case []any:
-			for _, item := range x {
-				walk(item)
-			}
-		case map[string]any:
-			if dr, ok := dramaFromAIMap(x, pageURL, category); ok {
-				if !seen[dr.SourceID] {
-					seen[dr.SourceID] = true
-					out = append(out, dr)
-				}
-				return
-			}
-			for _, child := range x {
-				walk(child)
-			}
-		}
-	}
-	walk(decoded)
-	return out
 }
 
 func dramaFromAIMap(m map[string]any, pageURL, category string) (Drama, bool) {
@@ -872,7 +592,7 @@ func dramaFromAIMap(m map[string]any, pageURL, category string) (Drama, bool) {
 	views := normalizeViews(firstNonEmpty(mapString(m, "views"), mapString(m, "view_count"), mapString(m, "viewCount"), mapString(m, "view_num"), mapString(m, "viewNum"), mapString(m, "views_text"), mapString(m, "view_count_text"), mapString(m, "play_count"), mapString(m, "playCount"), mapString(m, "play_num"), mapString(m, "playNum"), mapString(m, "play_count_text"), mapString(m, "hits"), mapString(m, "hit_count"), mapString(m, "plays"), mapString(m, "play")))
 	online := providerReleaseDate(firstNonEmpty(mapString(m, "onlineDate"), mapString(m, "online_date"), mapString(m, "online_time"), mapString(m, "onlineTime"), mapString(m, "publish_date"), mapString(m, "publishDate"), mapString(m, "publish_time"), mapString(m, "publishTime"), mapString(m, "release_date"), mapString(m, "releaseDate")))
 	tags := mapStringSlice(m, "tags", "tag", "categories", "category")
-	return Drama{ID: providerDramaID(sourceHuangguoAI, sourceID), Source: sourceHuangguoAI, SourceID: sourceID, Title: title, Name: title, Desc: desc, Intro: desc, Cover: cover, CoverURL: cover, TotalEpisode: eps, EpisodeCount: eps, CategoryName: category, ChannelName: "huangguoai.com", Remark: remark, Score: score, Views: views, OnlineDate: online, Tags: tags}, true
+	return Drama{ID: providerDramaID(sourceHuangguoVideo, sourceID), Source: sourceHuangguoVideo, SourceID: sourceID, Title: title, Name: title, Desc: desc, Intro: desc, Cover: cover, CoverURL: cover, TotalEpisode: eps, EpisodeCount: eps, CategoryName: category, ChannelName: "huangguoai.com", Remark: remark, Score: score, Views: views, OnlineDate: online, Tags: tags}, true
 }
 
 func parseHuangguoVideoCards(rawHTML, pageURL string) []Drama {
@@ -906,88 +626,6 @@ func parseHuangguoVideoCards(rawHTML, pageURL string) []Drama {
 		out = append(out, Drama{ID: providerDramaID(sourceHuangguoVideo, sourceID), Source: sourceHuangguoVideo, SourceID: sourceID, Title: title, Name: title, Desc: desc, Intro: desc, Cover: cover, CoverURL: cover, CategoryName: category, ChannelName: "黄果剧场", Remark: firstNonEmpty(extractByClassText(block, "bg-black/55"), extractByClassText(block, "text-gold-dim"))})
 	}
 	return out
-}
-
-// parseHuangguoAIEpisodeItems 解析 2026-12-21 改版后的分集列表：
-// <a class="hg-play__ep-item" data-ep-id="2" href="/video/12/ep-2/">02</a>
-// 只认 data-ep-id + href 的条目，且要求链接属于当前剧集，避免把语言切换或推荐位的
-// <a href="/video/..."> 误当成分集。
-func parseHuangguoAIEpisodeItems(rawHTML, pageURL, sourceID string) []providerEpisode {
-	blocks := reAIEpisodeItem.FindAllString(rawHTML, -1)
-	if len(blocks) == 0 {
-		return nil
-	}
-	seen := map[int]bool{}
-	var episodes []providerEpisode
-	for _, block := range blocks {
-		href := html.UnescapeString(extractAttr(block, "href"))
-		rawID := strings.TrimSpace(extractAttr(block, "data-ep-id"))
-		if href == "" || rawID == "" {
-			continue
-		}
-		fullURL := resolveProviderURL(pageURL, href)
-		if !strings.Contains(fullURL, "/video/"+sourceID+"/") && !strings.HasSuffix(strings.TrimRight(fullURL, "/"), "/video/"+sourceID) {
-			continue
-		}
-		index := episodeIndex(rawID, 0)
-		if index <= 0 {
-			index = episodeIndex(cleanText(block), 0)
-		}
-		if index <= 0 {
-			index = len(episodes) + 1
-		}
-		if seen[index] {
-			continue
-		}
-		seen[index] = true
-		episodes = append(episodes, providerEpisode{
-			Key:   strconv.Itoa(index),
-			Title: fmt.Sprintf("第%d集", index),
-			URL:   fullURL,
-			Index: index,
-		})
-	}
-	sortProviderEpisodes(episodes)
-	return episodes
-}
-
-func parseHuangguoAIEpisodes(rawHTML, pageURL, sourceID string) []providerEpisode {
-	matches := reAIEpisodeLink.FindAllStringSubmatchIndex(rawHTML, -1)
-	seen := map[string]bool{}
-	var episodes []providerEpisode
-	usedIndex := map[int]bool{}
-	for _, m := range matches {
-		if len(m) < 4 || m[2] < 0 || m[3] < 0 {
-			continue
-		}
-		// 跳过热搜榜 / 猜你喜欢 / 卡片推荐等区块：那里的链接是**别的剧**，
-		// 抓进来会造成"不同剧名内容一样"。
-		if huangguoInNonEpisodeBlock(rawHTML, m[0]) {
-			continue
-		}
-		href := rawHTML[m[2]:m[3]]
-		fullURL := resolveProviderURL(pageURL, href)
-		linkHTML := rawHTML[m[0]:m[1]]
-		title := firstNonEmpty(extractAttr(linkHTML, "title", "aria-label"), cleanText(linkHTML))
-		key := aiEpisodeKey(href, sourceID)
-		if key == "" {
-			key = fmt.Sprintf("auto-%d", len(episodes)+1)
-		}
-		if seen[key] || seen[fullURL] {
-			continue
-		}
-		seen[key] = true
-		seen[fullURL] = true
-		idx := episodeIndex(title, 0)
-		if idx <= 0 {
-			idx = len(episodes) + 1
-		}
-		idx = nextUnusedEpisodeIndex(idx, usedIndex)
-		usedIndex[idx] = true
-		episodes = append(episodes, providerEpisode{Key: key, Title: title, URL: fullURL, Index: idx})
-	}
-	sortProviderEpisodes(episodes)
-	return episodes
 }
 
 func parseHuangguoVideoEpisodes(rawHTML, pageURL string) []providerEpisode {
@@ -1633,32 +1271,4 @@ func normalizeProviderMediaURL(pageURL, raw string) string {
 func isProviderHTTPMediaURL(raw string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && parsed.User == nil
-}
-
-// fetchHuangguoAIPlaybackURL 通过站点加密边缘通道换取单集签名播放地址。
-func (d *Downloader) fetchHuangguoAIPlaybackURL(ctx context.Context, sourceID, episode string) (string, error) {
-	sourceID = strings.Trim(strings.TrimSpace(sourceID), "/")
-	episode = strings.TrimSpace(episode)
-	if sourceID == "" || episode == "" {
-		return "", fmt.Errorf("黄果播放取址缺少剧集标识")
-	}
-	path := "/api/videos/" + url.PathEscape(sourceID) + "/episodes/" + url.PathEscape(episode) + "/playback"
-	payload, err := d.edgeAPICall(ctx, sourceHuangguoAI, "playback", http.MethodPost, path, []byte("{}"))
-	if err != nil {
-		return "", err
-	}
-	var envelope struct {
-		Data struct {
-			Streams map[string]string `json:"streams"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(payload, &envelope); err != nil {
-		return "", fmt.Errorf("播放地址响应无法解析: %w", err)
-	}
-	for _, key := range []string{"main", "preview"} {
-		if media := strings.TrimSpace(envelope.Data.Streams[key]); isProviderHTTPMediaURL(media) {
-			return media, nil
-		}
-	}
-	return "", fmt.Errorf("站点未返回播放地址")
 }

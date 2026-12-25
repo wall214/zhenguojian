@@ -26,7 +26,12 @@ func (d *Downloader) providerBaseURL(source string) string {
 	var configured, fallback string
 	switch source {
 	case sourceHuangguoAI:
-		configured, fallback = d.cfg.HuangguoAIURL, huangguoAIBaseURL
+		configured, fallback = d.cfg.HuangguoAIURL, huangguoAIDefaultMirrors[0]
+		d.providerMu.Lock()
+		if preferred := d.providerHosts[sourceHuangguoAI]; preferred != "" && configured == "" {
+			fallback = preferred
+		}
+		d.providerMu.Unlock()
 	case sourceHuangguoVideo:
 		configured, fallback = d.cfg.HuangguoVideoURL, huangguoVideoBaseURL
 	case sourceHuangdou:
@@ -50,7 +55,7 @@ func providerSourceForURL(raw string) string {
 	}
 	host := strings.ToLower(parsed.Hostname())
 	switch {
-	case isHuangguoAIHost(host):
+	case host == "huangguoai.com" || host == "www.huangguoai.com" || isHuangguoAIMirrorHost(host):
 		return sourceHuangguoAI
 	case host == "huangguo.video" || host == "huangguoai.fit" || host == "huangguoai.world" || host == "huangguoai.store":
 		return sourceHuangguoVideo
@@ -60,7 +65,8 @@ func providerSourceForURL(raw string) string {
 		return sourceHongguo
 	case host == "huangju.net" || host == "www.huangju.net" || host == "api.huangju.net":
 		return sourceHuangju
-	case host == "languo.ai" || host == "www.languo.ai" || host == "languo2.com":
+	case host == "languo.ai" || host == "www.languo.ai" || host == "languo2.com" ||
+		host == "languodrama.com" || host == "www.languodrama.com":
 		return sourceLanguo
 	default:
 		return ""
@@ -105,6 +111,13 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (provi
 	if chapter.Source == sourceCloudFront {
 		return d.resolveLegacyMedia(ctx, task)
 	}
+	if chapter.Source == sourceHuangguoAI {
+		_, sourceID, valid := splitProviderDramaID(task.DramaID)
+		if !valid || sourceID == "" {
+			return providerMedia{}, fmt.Errorf("黄果 AI 剧集信息无效")
+		}
+		return d.resolveHuangguoAIMedia(ctx, sourceID, chapter.EpisodeString(task.Index))
+	}
 	if chapter.Source == sourceHuangju {
 		return d.resolveHuangjuMedia(ctx, task)
 	}
@@ -117,7 +130,7 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (provi
 	if strings.HasPrefix(chapter.VideoURL, "hongguo-cenc://") {
 		return d.resolveHongguoMedia(ctx, task)
 	}
-	if chapter.PageURL == "" && (chapter.Source == sourceHuangguoAI || chapter.Source == sourceHuangguoVideo) {
+	if chapter.PageURL == "" && (chapter.Source == sourceHuangguoVideo) {
 		if source, sourceID, valid := splitProviderDramaID(task.DramaID); valid {
 			_, chapters, err := d.GetHuangguoChapters(ctx, source, sourceID)
 			if err != nil {
@@ -152,17 +165,7 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (provi
 			media.Referer = client.host + "/home"
 		}
 	}
-	// 黄果 AI 站点已改为加密边缘通道取址：页面里的 videoInitialData 不再带签名地址，
-	// 播放地址只能通过 /api/videos/:id/episodes/:ep/playback 换取。
-	if chapter.Source == sourceHuangguoAI && !isProviderHTTPMediaURL(media.URL) {
-		if _, sourceID, valid := splitProviderDramaID(task.DramaID); valid {
-			if playbackURL, playbackErr := d.fetchHuangguoAIPlaybackURL(ctx, sourceID, chapter.EpisodeString(task.Index)); playbackErr == nil {
-				media.URL = playbackURL
-				media.Referer = firstNonEmpty(chapter.PageURL, d.providerBaseURL(chapter.Source)+"/")
-			}
-		}
-	}
-	if !isProviderHTTPMediaURL(media.URL) && chapter.PageURL != "" && (chapter.Source == sourceHuangguoAI || chapter.Source == sourceHuangguoVideo) {
+	if chapter.PageURL != "" && (chapter.Source == sourceHuangguoVideo) {
 		responses := &playbackResponseURLs{}
 		pageContext := context.WithValue(ctx, playbackResponseURLsKey{}, responses)
 		body, err := d.fetchProviderText(pageContext, chapter.PageURL, media.Referer)
@@ -173,7 +176,7 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (provi
 		if actual, ok := responses.values.Load(chapter.PageURL); ok {
 			pageURL = actual.(string)
 		}
-		if chapter.Source == sourceHuangguoAI {
+		if false {
 			media.URL = parseAIVideoURL(body, pageURL)
 		} else {
 			media.URL = parseDataHLS(body, pageURL)
